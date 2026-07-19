@@ -2,6 +2,7 @@ import base64
 import io
 import logging
 import os
+import urllib.parse
 
 import face_recognition
 import numpy as np
@@ -21,7 +22,7 @@ DISTANCE_THRESHOLD = float(os.getenv("FACE_DISTANCE_THRESHOLD", "0.5"))
 
 class CompareRequest(BaseModel):
     frame_b64: str      # base64-encoded JPEG captured by the liveness challenge
-    photo_url: str      # CDN URL of the user's profile photo
+    photo_url: str      # user's profile photo: CDN URL or inline data: URI
 
 
 class CompareResponse(BaseModel):
@@ -37,7 +38,20 @@ def decode_frame(frame_b64: str) -> np.ndarray:
 
 
 def fetch_photo(photo_url: str) -> np.ndarray:
-    """Fetch the profile photo from its CDN URL."""
+    """Load the profile photo from a CDN URL or an inline data: URI.
+
+    The profile photo may be stored as a `data:image/...;base64,...` URI rather
+    than a remote URL, in which case there is nothing to fetch — decode it
+    directly. `requests` has no adapter for the data: scheme and would raise.
+    """
+    if photo_url.startswith("data:"):
+        header, _, encoded = photo_url.partition(",")
+        if ";base64" in header:
+            content = base64.b64decode(encoded)
+        else:
+            content = urllib.parse.unquote_to_bytes(encoded)
+        return face_recognition.load_image_file(io.BytesIO(content))
+
     response = requests.get(photo_url, timeout=10)
     response.raise_for_status()
     return face_recognition.load_image_file(io.BytesIO(response.content))
